@@ -24,7 +24,7 @@ jobs:
               val m = totalMinutes % 60
               return "${d}일 ${h}시간 ${m}분"
           }"""
-          patched, count = re.subn(r"private fun fmtRemain\\(ms: Long\\): String \\{.*?\\n\\}", lambda _: new, s, count=1, flags=re.S)
+          patched, count = re.subn(r"private fun fmtRemain\(ms: Long\): String \{.*?\n\}", lambda _: new, s, count=1, flags=re.S)
           if count != 1:
               raise SystemExit("fmtRemain function not found; refusing to build unpatched APK.")
           p.write_text(patched)
