@@ -141,6 +141,7 @@ jobs:
       - name: Add completion notification to remaining-time timer
         working-directory: NyankoAlarm
         run: |
+          python3 - <<'PY'
           from pathlib import Path
           base = Path("app/src/main/java/com/nyanko/alarm")
           (base / "RemainingTimer.kt").write_text("package com.nyanko.alarm\n\nimport android.app.AlarmManager\nimport android.app.PendingIntent\nimport android.content.BroadcastReceiver\nimport android.content.Context\nimport android.content.Intent\n\nobject RemainingTimerAlarm {\n    private const val PREFS = \"remaining_timer\"\n    private const val KEY_END = \"end_at\"\n    private const val REQUEST = 91904\n    fun savedEndAt(ctx: Context): Long = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_END, 0L)\n    fun schedule(ctx: Context, endAt: Long) {\n        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_END, endAt).apply()\n        val am = ctx.getSystemService(AlarmManager::class.java)\n        val pi = pendingIntent(ctx)\n        try {\n            if (android.os.Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAt, pi)\n            else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAt, pi)\n        } catch (_: SecurityException) { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAt, pi) }\n    }\n    fun cancel(ctx: Context) {\n        ctx.getSystemService(AlarmManager::class.java).cancel(pendingIntent(ctx))\n        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_END).apply()\n    }\n    fun finish(ctx: Context) {\n        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_END).apply()\n        Notifier.post(ctx, REQUEST, \"남은 시간 타이머 종료\", \"설정한 시간이 끝났어요.\", Level.IMPORTANT)\n    }\n    private fun pendingIntent(ctx: Context): PendingIntent = PendingIntent.getBroadcast(\n        ctx, REQUEST, Intent(ctx, RemainingTimerReceiver::class.java),\n        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT\n    )\n}\nclass RemainingTimerReceiver : BroadcastReceiver() {\n    override fun onReceive(context: Context, intent: Intent) { RemainingTimerAlarm.finish(context) }\n}\n", encoding="utf-8")
@@ -166,7 +167,7 @@ jobs:
           s = s[:start] + block + s[end:]
           main.write_text(s, encoding="utf-8")
           print("Completion notification patch applied.")
-          
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: NyankoAlarm-source
