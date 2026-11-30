@@ -9,26 +9,137 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unzip project
         run: unzip -q NyankoAlarm.zip
-      - name: Apply remaining-time display fix
+      - name: Add standalone remaining-time timer tab
         working-directory: NyankoAlarm
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
           p = Path("app/src/main/java/com/nyanko/alarm/MainActivity.kt")
-          s = p.read_text()
-          new = """private fun fmtRemain(ms: Long): String {
-              val totalMinutes = ms.coerceAtLeast(0L) / 60_000L
-              val d = totalMinutes / 1440
-              val h = (totalMinutes % 1440) / 60
-              val m = totalMinutes % 60
-              return "${d}일 ${h}시간 ${m}분"
-          }"""
-          patched, count = re.subn(r"private fun fmtRemain\(ms: Long\): String \{.*?\n\}", lambda _: new, s, count=1, flags=re.S)
-          if count != 1:
-              raise SystemExit("fmtRemain function not found; refusing to build unpatched APK.")
-          p.write_text(patched)
-          print("Remaining-time display patch applied.")
+          s = p.read_text(encoding="utf-8")
+
+          old_tabs = '''                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("설정") })
+            }'''
+          new_tabs = '''                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("설정") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("남은 시간") })
+            }'''
+          if old_tabs not in s:
+              raise SystemExit("Tab insertion point not found")
+          s = s.replace(old_tabs, new_tabs, 1)
+
+          old_settings = '''                } else {
+                    item { DisplayCard(theme, onTheme, smooth, onSmooth) }'''
+          new_settings = '''                } else if (tab == 1) {
+                    item { DisplayCard(theme, onTheme, smooth, onSmooth) }'''
+          if old_settings not in s:
+              raise SystemExit("Settings tab insertion point not found")
+          s = s.replace(old_settings, new_settings, 1)
+
+          old_end = '''                    }
+                }
+                item { Footer() }'''
+          new_end = '''                    }
+                } else {
+                    item { RemainingTimerCard(nowMs) }
+                }
+                item { Footer() }'''
+          if old_end not in s:
+              raise SystemExit("New timer tab content insertion point not found")
+          s = s.replace(old_end, new_end, 1)
+
+          marker = '''@Composable
+          private fun Footer() {'''
+          timer = r"""
+          @Composable
+          private fun RemainingTimerCard(nowMs: Long) {
+              var days by remember { mutableStateOf("0") }
+              var hours by remember { mutableStateOf("0") }
+              var minutes by remember { mutableStateOf("0") }
+              var endAt by remember { mutableLongStateOf(0L) }
+              var pausedRemaining by remember { mutableLongStateOf(0L) }
+              val running = endAt > 0L
+              val remaining = if (running) (endAt - nowMs).coerceAtLeast(0L) else pausedRemaining
+              val totalSeconds = remaining / 1000L
+              val d = totalSeconds / 86400L
+              val h = (totalSeconds % 86400L) / 3600L
+              val m = (totalSeconds % 3600L) / 60L
+              val sec = totalSeconds % 60L
+              val cs = MaterialTheme.colorScheme
+
+              Card {
+                  Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      Text("남은 시간 타이머", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                      Text("일·시간·분을 입력하고 시작하면 설정한 시간이 줄어들어요.", style = MaterialTheme.typography.bodySmall)
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          OutlinedTextField(
+                              value = days, onValueChange = { days = it.filter(Char::isDigit).take(4) },
+                              label = { Text("일") }, modifier = Modifier.weight(1f),
+                              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
+                              enabled = !running && pausedRemaining == 0L,
+                          )
+                          OutlinedTextField(
+                              value = hours, onValueChange = { hours = it.filter(Char::isDigit).take(3) },
+                              label = { Text("시간") }, modifier = Modifier.weight(1f),
+                              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
+                              enabled = !running && pausedRemaining == 0L,
+                          )
+                          OutlinedTextField(
+                              value = minutes, onValueChange = { minutes = it.filter(Char::isDigit).take(3) },
+                              label = { Text("분") }, modifier = Modifier.weight(1f),
+                              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
+                              enabled = !running && pausedRemaining == 0L,
+                          )
+                      }
+                      Text(
+                          if (running || pausedRemaining > 0L) {
+                              if (remaining == 0L) "시간 종료" else {
+                                  val parts = buildList {
+                                      if (d > 0) add("${d}일")
+                                      if (h > 0) add("${h}시간")
+                                      if (m > 0) add("${m}분")
+                                      if (isEmpty() || (d == 0L && h == 0L && m == 0L)) add("${sec}초")
+                                  }
+                                  "${parts.joinToString(" ")} 뒤"
+                              }
+                          } else "시간을 설정해 주세요",
+                          style = MaterialTheme.typography.headlineSmall,
+                          fontWeight = FontWeight.Bold,
+                          color = if (remaining == 0L && (running || pausedRemaining > 0L)) cs.error else cs.primary,
+                      )
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Button(
+                              onClick = {
+                                  if (running) {
+                                      pausedRemaining = (endAt - nowMs).coerceAtLeast(0L)
+                                      endAt = 0L
+                                  } else if (pausedRemaining > 0L) {
+                                      endAt = nowMs + pausedRemaining
+                                      pausedRemaining = 0L
+                                  } else {
+                                      val total = (days.toLongOrNull() ?: 0L) * 86400L +
+                                          (hours.toLongOrNull() ?: 0L) * 3600L +
+                                          (minutes.toLongOrNull() ?: 0L) * 60L
+                                      if (total > 0L) endAt = nowMs + total * 1000L
+                                  }
+                              },
+                              enabled = running || pausedRemaining > 0L ||
+                                  ((days.toLongOrNull() ?: 0L) + (hours.toLongOrNull() ?: 0L) + (minutes.toLongOrNull() ?: 0L) > 0L),
+                              shape = RectangleShape,
+                          ) { Text(if (running) "일시정지" else if (pausedRemaining > 0L) "계속" else "시작") }
+                          OutlinedButton(
+                              onClick = { endAt = 0L; pausedRemaining = 0L; days = "0"; hours = "0"; minutes = "0" },
+                              shape = RectangleShape,
+                          ) { Text("초기화") }
+                      }
+                  }
+              }
+          }
+
+          """
+          if marker not in s:
+              raise SystemExit("Footer insertion point not found")
+          s = s.replace(marker, timer + marker, 1)
+          p.write_text(s, encoding="utf-8")
+          print("Added a separate third tab. Existing event timers and settings remain unchanged.")
           PY
       - uses: actions/upload-artifact@v4
         with:
