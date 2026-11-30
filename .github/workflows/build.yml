@@ -168,6 +168,97 @@ jobs:
           main.write_text(s, encoding="utf-8")
           print("Completion notification patch applied.")
           PY
+      - name: Improve remaining timer controls and notification levels
+        working-directory: NyankoAlarm
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          base = Path("app/src/main/java/com/nyanko/alarm")
+          prefs = base / "Prefs.kt"
+          ps = prefs.read_text(encoding="utf-8")
+          marker = "    // ── 긴급 알람 옵션 ──"
+          prop = """    /** 남은 시간 타이머 종료 알림 단계 */
+              var remainingTimerLevel: Level
+                  get() = Level.values().getOrElse(sp.getInt("remaining_timer_level", Level.IMPORTANT.ordinal)) { Level.IMPORTANT }
+                  set(v) { sp.edit().putInt("remaining_timer_level", v.ordinal).apply() }
+
+          """
+          if "var remainingTimerLevel" not in ps:
+              if marker not in ps: raise SystemExit("Prefs insertion point missing")
+              ps = ps.replace(marker, prop + marker, 1)
+              prefs.write_text(ps, encoding="utf-8")
+
+          alarm = base / "RemainingTimer.kt"
+          a = alarm.read_text(encoding="utf-8")
+          a = a.replace('Level.IMPORTANT)', 'Prefs(ctx).remainingTimerLevel)')
+          alarm.write_text(a, encoding="utf-8")
+
+          main = base / "MainActivity.kt"
+          s = main.read_text(encoding="utf-8")
+          start = s.index("private fun RemainingTimerCard(nowMs: Long) {")
+          end = s.index("\\n@Composable\\nprivate fun Footer()", start)
+          block = s[start:end]
+          block = block.replace(
+              "@Composable\\nprivate fun RemainingTimerCard(nowMs: Long) {",
+              "@OptIn(ExperimentalLayoutApi::class)\\n@Composable\\nprivate fun RemainingTimerCard(nowMs: Long) {",
+              1
+          )
+          block = block.replace(
+              "    val ctx = LocalContext.current",
+              "    val ctx = LocalContext.current\\n    val prefs = remember { Prefs(ctx) }\\n    var selectedLevel by remember { mutableStateOf(prefs.remainingTimerLevel) }",
+              1
+          )
+          anchor = "            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {\\n                Button("
+          extra = """            Text("빠른 설정", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                          listOf(5, 10, 15, 30, 60).forEach { preset ->
+                              val currentMinutes = (days.toLongOrNull() ?: 0L) * 1440L +
+                                  (hours.toLongOrNull() ?: 0L) * 60L + (minutes.toLongOrNull() ?: 0L)
+                              FilterChip(
+                                  selected = currentMinutes == preset.toLong(),
+                                  onClick = {
+                                      days = "0"
+                                      hours = (preset / 60).toString()
+                                      minutes = (preset % 60).toString()
+                                  },
+                                  label = { Text(if (preset == 60) "1시간" else "${preset}분") },
+                                  colors = chipColors(),
+                              )
+                          }
+                      }
+                      Text("종료 알림 단계", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                          listOf(Level.NORMAL, Level.IMPORTANT, Level.URGENT).forEach { level ->
+                              FilterChip(
+                                  selected = selectedLevel == level,
+                                  onClick = {
+                                      selectedLevel = level
+                                      prefs.remainingTimerLevel = level
+                                  },
+                                  label = { Text(level.label) },
+                                  colors = chipColors(),
+                              )
+                          }
+                      }
+                      Text(
+                          when (selectedLevel) {
+                              Level.NORMAL -> "일반: 조용한 알림으로 알려줘요."
+                              Level.IMPORTANT -> "중요: 설정에서 고른 소리·진동·무음 방식으로 알려줘요."
+                              Level.URGENT -> "긴급: 기존 긴급 알람과 같은 화면·알림 방식으로 알려줘요."
+                              else -> ""
+                          },
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button("""
+          if anchor not in block: raise SystemExit("Timer button insertion point missing")
+          block = block.replace(anchor, extra, 1)
+          s = s[:start] + block + s[end:]
+          main.write_text(s, encoding="utf-8")
+          print("Added selectable completion level and quick presets.")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: NyankoAlarm-source
