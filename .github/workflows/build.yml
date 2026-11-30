@@ -14,26 +14,20 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
           p = Path("app/src/main/java/com/nyanko/alarm/MainActivity.kt")
           s = p.read_text()
-          old = '''private fun fmtRemain(ms: Long): String {
-              val t = (ms / 1000).coerceAtLeast(0)
-              val d = t / 86400
-              val h = (t % 86400) / 3600
-              val m = (t % 3600) / 60
-              val s = t % 60
-              return if (d > 0) "${d}일 ${h}시간 ${m}분" else "%d:%02d:%02d".format(h, m, s)
-          }'''
-          new = '''private fun fmtRemain(ms: Long): String {
+          new = """private fun fmtRemain(ms: Long): String {
               val totalMinutes = ms.coerceAtLeast(0L) / 60_000L
               val d = totalMinutes / 1440
               val h = (totalMinutes % 1440) / 60
               val m = totalMinutes % 60
               return "${d}일 ${h}시간 ${m}분"
-          }'''
-          if old not in s:
-              raise SystemExit("Could not find expected fmtRemain function; refusing to build unpatched APK.")
-          p.write_text(s.replace(old, new, 1))
+          }"""
+          patched, count = re.subn(r"private fun fmtRemain\\(ms: Long\\): String \\{.*?\\n\\}", lambda _: new, s, count=1, flags=re.S)
+          if count != 1:
+              raise SystemExit("fmtRemain function not found; refusing to build unpatched APK.")
+          p.write_text(patched)
           print("Remaining-time display patch applied.")
           PY
       - uses: actions/upload-artifact@v4
