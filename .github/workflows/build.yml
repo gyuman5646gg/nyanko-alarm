@@ -16,38 +16,35 @@ jobs:
           from pathlib import Path
           p = Path("app/src/main/java/com/nyanko/alarm/MainActivity.kt")
           s = p.read_text(encoding="utf-8")
+          lines = s.splitlines()
 
-          old_tabs = '''                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("설정") })
-            }'''
-          new_tabs = '''                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("설정") })
-                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("남은 시간") })
-            }'''
-          if old_tabs not in s:
-              raise SystemExit("Tab insertion point not found")
-          s = s.replace(old_tabs, new_tabs, 1)
+          tab_line = next((i for i, line in enumerate(lines) if 'Tab(selected = tab == 1,' in line), None)
+          if tab_line is None:
+              raise SystemExit("Settings tab not found")
+          indent = lines[tab_line][:len(lines[tab_line]) - len(lines[tab_line].lstrip())]
+          lines.insert(tab_line + 1, indent + 'Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("남은 시간") })')
 
-          old_settings = '''                } else {
-                    item { DisplayCard(theme, onTheme, smooth, onSmooth) }'''
-          new_settings = '''                } else if (tab == 1) {
-                    item { DisplayCard(theme, onTheme, smooth, onSmooth) }'''
-          if old_settings not in s:
-              raise SystemExit("Settings tab insertion point not found")
-          s = s.replace(old_settings, new_settings, 1)
+          settings_line = next((i for i, line in enumerate(lines) if 'item { DisplayCard(theme, onTheme, smooth, onSmooth) }' in line), None)
+          if settings_line is None or settings_line == 0:
+              raise SystemExit("Settings content not found")
+          prefix = lines[settings_line - 1]
+          if "} else {" not in prefix:
+              raise SystemExit("Settings branch not found")
+          lines[settings_line - 1] = prefix.replace("} else {", "} else if (tab == 1) {", 1)
 
-          old_end = '''                    }
-                }
-                item { Footer() }'''
-          new_end = '''                    }
-                } else {
-                    item { RemainingTimerCard(nowMs) }
-                }
-                item { Footer() }'''
-          if old_end not in s:
-              raise SystemExit("New timer tab content insertion point not found")
-          s = s.replace(old_end, new_end, 1)
+          footer_line = next((i for i, line in enumerate(lines) if 'item { Footer() }' in line), None)
+          if footer_line is None or footer_line == 0:
+              raise SystemExit("Footer not found")
+          close_line = lines[footer_line - 1]
+          close_indent = close_line[:len(close_line) - len(close_line.lstrip())]
+          if close_line.strip() != "}":
+              raise SystemExit("Could not locate settings branch end")
+          lines[footer_line - 1] = close_indent + "} else {"
+          lines.insert(footer_line, close_indent + "    item { RemainingTimerCard(nowMs) }")
+          lines.insert(footer_line + 1, close_indent + "}")
 
-          marker = '''@Composable
-          private fun Footer() {'''
+          s = "\n".join(lines) + "\n"
+          marker = "@Composable\nprivate fun Footer() {"
           timer = r"""
           @Composable
           private fun RemainingTimerCard(nowMs: Long) {
@@ -139,7 +136,7 @@ jobs:
               raise SystemExit("Footer insertion point not found")
           s = s.replace(marker, timer + marker, 1)
           p.write_text(s, encoding="utf-8")
-          print("Added a separate third tab. Existing event timers and settings remain unchanged.")
+          print("Added separate remaining-time tab without removing existing tabs.")
           PY
       - uses: actions/upload-artifact@v4
         with:
