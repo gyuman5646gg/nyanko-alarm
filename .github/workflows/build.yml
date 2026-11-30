@@ -138,6 +138,114 @@ jobs:
           p.write_text(s, encoding="utf-8")
           print("Added separate remaining-time tab without removing existing tabs.")
           PY
+      - name: Add completion notification to remaining-time timer
+        working-directory: NyankoAlarm
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          base = Path("app/src/main/java/com/nyanko/alarm")
+          (base / "RemainingTimer.kt").write_text("""package com.nyanko.alarm
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+
+object RemainingTimerAlarm {
+    private const val PREFS = "remaining_timer"
+    private const val KEY_END = "end_at"
+    private const val REQUEST = 91904
+
+    fun savedEndAt(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_END, 0L)
+
+    fun schedule(ctx: Context, endAt: Long) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_END, endAt).apply()
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val pi = pendingIntent(ctx)
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAt, pi)
+            } else {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAt, pi)
+            }
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAt, pi)
+        }
+    }
+
+    fun cancel(ctx: Context) {
+        ctx.getSystemService(AlarmManager::class.java).cancel(pendingIntent(ctx))
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_END).apply()
+    }
+
+    fun finish(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_END).apply()
+        Notifier.post(ctx, REQUEST, "남은 시간 타이머 종료", "설정한 시간이 끝났어요.", Level.IMPORTANT)
+    }
+
+    private fun pendingIntent(ctx: Context): PendingIntent =
+        PendingIntent.getBroadcast(
+            ctx, REQUEST, Intent(ctx, RemainingTimerReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+}
+
+class RemainingTimerReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        RemainingTimerAlarm.finish(context)
+    }
+}
+""", encoding="utf-8")
+
+          manifest = Path("app/src/main/AndroidManifest.xml")
+          xml = manifest.read_text(encoding="utf-8")
+          marker = '        <receiver android:name=".AlarmReceiver" android:exported="false" />'
+          if marker not in xml:
+              raise SystemExit("AlarmReceiver manifest entry not found")
+          if '.RemainingTimerReceiver' not in xml:
+              xml = xml.replace(marker, marker + '\\n        <receiver android:name=".RemainingTimerReceiver" android:exported="false" />', 1)
+          manifest.write_text(xml, encoding="utf-8")
+
+          main = base / "MainActivity.kt"
+          s = main.read_text(encoding="utf-8")
+          start = s.index("private fun RemainingTimerCard(nowMs: Long) {")
+          end = s.index("\\n@Composable\\nprivate fun Footer()", start)
+          block = s[start:end]
+          block = block.replace(
+              'private fun RemainingTimerCard(nowMs: Long) {',
+              'private fun RemainingTimerCard(nowMs: Long) {\\n    val ctx = LocalContext.current'
+          )
+          block = block.replace(
+              'var endAt by remember { mutableLongStateOf(0L) }',
+              'var endAt by remember { mutableLongStateOf(RemainingTimerAlarm.savedEndAt(ctx).takeIf { it > nowMs } ?: 0L) }'
+          )
+          block = block.replace(
+              'val running = endAt > 0L',
+              'val running = endAt > 0L\\n    LaunchedEffect(endAt, nowMs) { if (endAt > 0L && nowMs >= endAt) endAt = 0L }'
+          )
+          block = block.replace(
+              'endAt = 0L\\n                                  } else if (pausedRemaining > 0L) {',
+              'endAt = 0L\\n                                      RemainingTimerAlarm.cancel(ctx)\\n                                  } else if (pausedRemaining > 0L) {'
+          )
+          block = block.replace(
+              'endAt = nowMs + pausedRemaining\\n                                      pausedRemaining = 0L',
+              'endAt = nowMs + pausedRemaining\\n                                      RemainingTimerAlarm.schedule(ctx, endAt)\\n                                      pausedRemaining = 0L'
+          )
+          block = block.replace(
+              'if (total > 0L) endAt = nowMs + total * 1000L',
+              'if (total > 0L) { endAt = nowMs + total * 1000L; RemainingTimerAlarm.schedule(ctx, endAt) }'
+          )
+          block = block.replace(
+              'onClick = { endAt = 0L; pausedRemaining = 0L; days = "0"; hours = "0"; minutes = "0" },',
+              'onClick = { RemainingTimerAlarm.cancel(ctx); endAt = 0L; pausedRemaining = 0L; days = "0"; hours = "0"; minutes = "0" },'
+          )
+          s = s[:start] + block + s[end:]
+          main.write_text(s, encoding="utf-8")
+          print("Added a persistent exact-alarm completion notification.")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: NyankoAlarm-source
