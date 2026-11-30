@@ -197,19 +197,19 @@ jobs:
           main = base / "MainActivity.kt"
           s = main.read_text(encoding="utf-8")
           start = s.index("private fun RemainingTimerCard(nowMs: Long) {")
-          end = s.index("\\n@Composable\\nprivate fun Footer()", start)
+          end = s.index("\n@Composable\nprivate fun Footer()", start)
           block = s[start:end]
           block = block.replace(
-              "@Composable\\nprivate fun RemainingTimerCard(nowMs: Long) {",
-              "@OptIn(ExperimentalLayoutApi::class)\\n@Composable\\nprivate fun RemainingTimerCard(nowMs: Long) {",
+              "@Composable\nprivate fun RemainingTimerCard(nowMs: Long) {",
+              "@OptIn(ExperimentalLayoutApi::class)\n@Composable\nprivate fun RemainingTimerCard(nowMs: Long) {",
               1
           )
           block = block.replace(
               "    val ctx = LocalContext.current",
-              "    val ctx = LocalContext.current\\n    val prefs = remember { Prefs(ctx) }\\n    var selectedLevel by remember { mutableStateOf(prefs.remainingTimerLevel) }",
+              "    val ctx = LocalContext.current\n    val prefs = remember { Prefs(ctx) }\n    var selectedLevel by remember { mutableStateOf(prefs.remainingTimerLevel) }",
               1
           )
-          anchor = "            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {\\n                Button("
+          anchor = "            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {\n                Button("
           extra = """            Text("빠른 설정", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                       FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                           listOf(5, 10, 15, 30, 60).forEach { preset ->
